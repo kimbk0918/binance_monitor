@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BTCUSDT 실시간 고래·델타 단타 모니터 (Notion Embed)</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased">
+  <div class="max-w-5xl mx-auto p-3 sm:p-5 space-y-4">
+    <!-- 상단 헤더 & 컨트롤 -->
+    <header class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2">
+          <span id="status-dot" class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight">BTCUSDT 고래·델타 단타 스캐너</h1>
+          <span id="mode-badge" class="text-xs px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 font-medium">실시간 API</span>
+        </div>
+        <p id="status-sub" class="text-xs text-slate-400 mt-1">Binance Futures aggTrades 폴링 대기 중...</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-toggle-source" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 transition">
+          데모 모드로 전환
+        </button>
+        <button id="btn-toggle-run" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">
+          일시정지
+        </button>
+        <button id="btn-reset" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 transition">
+          초기화
+        </button>
+      </div>
+    </header>
+
+    <!-- 핵심 KPI 카드 -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+        <div class="text-xs text-slate-400">BTCUSDT 현재가 · RSI(1m)</div>
+        <div id="kpi-price" class="text-lg sm:text-xl font-bold tabular-nums mt-1 text-white">-</div>
+        <div id="kpi-rsi" class="text-xs text-slate-400 tabular-nums mt-1">RSI(14): 대기중</div>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+        <div class="text-xs text-slate-400">최근 10초 고래 · 델타</div>
+        <div id="kpi-delta" class="text-lg sm:text-xl font-bold tabular-nums mt-1 text-slate-200">$0</div>
+        <div id="kpi-whales" class="text-xs text-slate-400 tabular-nums mt-1">고래 체결: 0 / 3회</div>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+        <div class="text-xs text-slate-400">현재 포지션 (5x)</div>
+        <div id="kpi-pos" class="text-lg sm:text-xl font-bold tabular-nums mt-1 text-slate-300">대기 중</div>
+        <div class="flex items-center justify-between mt-1">
+          <span id="kpi-pos-sub" class="text-xs text-slate-400 tabular-nums">진입가: -</span>
+          <button id="btn-close-now" type="button" class="hidden text-[11px] px-2 py-0.5 rounded bg-rose-600/80 hover:bg-rose-500 text-white font-medium">
+            즉시정리
+          </button>
+        </div>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+        <div class="text-xs text-slate-400">시작 기준 누적 수익률</div>
+        <div id="kpi-cum-roe" class="text-lg sm:text-xl font-bold tabular-nums mt-1 text-slate-200">+0.00%</div>
+        <div id="kpi-winrate" class="text-xs text-slate-400 tabular-nums mt-1">0전 0승 (승률 0.0%)</div>
+      </div>
+    </section>
+
+    <!-- 델타 흐름 차트 & 전략 파라미터 -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-sm font-semibold text-slate-200">10초 순체결 델타 흐름 (USDT)</h2>
+          <span class="text-xs text-slate-400">진입 기준: ±<span id="label-delta-target">$5,000,000</span></span>
+        </div>
+        <div class="relative h-56">
+          <canvas id="deltaChart"></canvas>
+        </div>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+        <h2 class="text-sm font-semibold text-slate-200">전략 파라미터 (모의투자)</h2>
+        <div class="grid grid-cols-2 gap-2.5 text-xs">
+          <label class="block">
+            <span class="text-slate-400">고래 기준 ($)</span>
+            <input id="inp-whale-usd" type="number" step="100000" value="1000000" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
+          </label>
+          <label class="block">
+            <span class="text-slate-400">10s 고래 횟수</span>
+            <input id="inp-whale-cnt" type="number" min="1" step="1" value="3" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
+          </label>
+          <label class="block">
+            <span class="text-slate-400">10s 델타 ($)</span>
+            <input id="inp-delta-usd" type="number" step="500000" value="5000000" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
+          </label>
+          <label class="block">
+            <span class="text-slate-400">레버리지 (x)</span>
+            <input id="inp-lev" type="number" min="1" max="50" value="5" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
+          </label>
+          <label class="block">
+            <span class="text-slate-400">익절 ROE (%)</span>
+            <input id="inp-tp" type="number" step="0.5" value="3.0" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
+          </label>
+          <label class="block">
+            <span class="text-slate-400">손절 ROE (%)</span>
+            <input id="inp-sl" type="number" step="1" value="25.0" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 tabular-nums focus:outline-none focus:border-sky-500" />
+          </label>
+        </div>
+        <div class="flex items-center justify-between pt-1">
+          <span class="text-[11px] text-slate-400">최대보유: 60초 · 쿨다운: 30초</span>
+          <button id="btn-apply-cfg" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition">
+            적용
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 실시간 로그 & 체결 내역 -->
+    <section class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="flex items-center gap-1.5">
+          <button data-tab="all" type="button" class="tab-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-sky-600 text-white">전체 로그</button>
+          <button data-tab="trades" type="button" class="tab-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">진입·정리</button>
+          <button data-tab="whales" type="button" class="tab-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700">고래 체결</button>
+        </div>
+        <span id="log-count" class="text-xs text-slate-400 tabular-nums">0건</span>
+      </div>
+      <div id="log-list" class="h-64 overflow-y-auto space-y-1.5 text-xs font-mono pr-1"></div>
+    </section>
+  </div>
+
+  <script>
+    const cfg = {
+      whaleUsd: 1_000_000,
+      whaleMinCount: 3,
+      entryDeltaUsd: 5_000_000,
+      leverage: 5,
+      tpRoePct: 3.0,
+      slRoePct: 25.0,
+      maxHoldSec: 60,
+      cooldownSec: 30,
+      entryWindowSec: 10
+    };
+
+    const state = {
+      running: true,
+      demoMode: false,
+      latestPrice: 0,
+      currentRsi: null,
+      trades: [],
+      seenTradeIds: new Set(),
+      position: null,
+      lastSignalTs: 0,
+      totalTrades: 0,
+      wins: 0,
+      cumRoePct: 0,
+      logs: [],
+      activeTab: 'all',
+      chartLabels: [],
+      chartDeltas: [],
+      demoPrice: 98500
+    };
+
+    let pollTimer = null;
+    let rsiTimer = null;
+    let deltaChart = null;
+
+    const fmtUsd = (n) => {
+      const sign = n < 0 ? '-' : '';
+      return sign + '$' + Math.round(Math.abs(n)).toLocaleString('en-US');
+    };
+    const fmtPrice = (n) => n > 0 ? '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-';
+    const nowTimeStr = () => new Date().toTimeString().slice(0, 8);
+
+    function addLog(category, text, tone = 'slate') {
+      const toneMap = {
+        emerald: 'text-emerald-300 border-emerald-500/30 bg-emerald-500/10',
+        rose: 'text-rose-300 border-rose-500/30 bg-rose-500/10',
+        amber: 'text-amber-300 border-amber-500/30 bg-amber-500/10',
+        sky: 'text-sky-300 border-sky-500/30 bg-sky-500/10',
+        slate: 'text-slate-300 border-slate-800 bg-slate-950/60'
+      };
+      state.logs.unshift({
+        ts: nowTimeStr(),
+        category,
+        text,
+        cls: toneMap[tone] || toneMap.slate
+      });
+      if (state.logs.length > 150) state.logs.pop();
+      renderLogs();
+    }
+
+    function renderLogs() {
+      const list = document.getElementById('log-list');
+      const filtered = state.activeTab === 'all'
+        ? state.logs
+        : state.logs.filter((item) => item.category === state.activeTab);
+      document.getElementById('log-count').textContent = `${filtered.length}건`;
+      if (filtered.length === 0) {
+        list.innerHTML = '<div class="text-slate-500 py-8 text-center">수신된 이벤트가 아직 없습니다.</div>';
+        return;
+      }
+      list.innerHTML = filtered.map((l) => (
+        `<div class="px-2.5 py-1.5 rounded-lg border ${l.cls} flex items-start gap-2">
+          <span class="text-slate-500 shrink-0">[${l.ts}]</span>
+          <span class="break-all">${l.text}</span>
+        </div>`
+      )).join('');
+    }
+
+    function computeWilderRsi(closes, period = 14) {
+      if (closes.length < period + 1) return null;
+      const gains = [];
+      const losses = [];
+      for (let i = 1; i < closes.length; i++) {
+        const d = closes[i] - closes[i - 1];
+        gains.push(Math.max(d, 0));
+        losses.push(Math.max(-d, 0));
+      }
+      let avgGain = gains.slice(0, period).reduce((a, b) => a + b, 0) / period;
+      let avgLoss = losses.slice(0, period).reduce((a, b) => a + b, 0) / period;
+      for (let i = period; i < gains.length; i++) {
+        avgGain = (avgGain * (period - 1) + gains[i]) / period;
+        avgLoss = (avgLoss * (period - 1) + losses[i]) / period;
+      }
+      if (avgLoss === 0) return avgGain > 0 ? 100 : 50;
+      const rs = avgGain / avgLoss;
+      return 100 - (100 / (1 + rs));
+    }
+
+    function pruneWindow(nowMs) {
+      const cutoff = nowMs - cfg.entryWindowSec * 1000;
+      state.trades = state.trades.filter((t) => t.ts >= cutoff);
+      if (state.seenTradeIds.size > 3000) {
+        state.seenTradeIds.clear();
+      }
+    }
+
+    function getEntryStats() {
+      let whaleCount = 0;
+      let buyUsd = 0;
+      let sellUsd = 0;
+      for (const t of state.trades) {
+        if (t.usd >= cfg.whaleUsd) whaleCount++;
+        if (t.side === 'BUY') buyUsd += t.usd;
+        else sellUsd += t.usd;
+      }
+      return { whaleCount, delta: buyUsd - sellUsd };
+    }
+
+    function openPosition(side, price, nowMs, reason) {
+      const tpMove = (cfg.tpRoePct / 100) / cfg.leverage;
+      const slMove = (cfg.slRoePct / 100) / cfg.leverage;
+      const tpPrice = side === 'LONG' ? price * (1 + tpMove) : price * (1 - tpMove);
+      const slPrice = side === 'LONG' ? price * (1 - slMove) : price * (1 + slMove);
+
+      state.position = {
+        side,
+        entryPrice: price,
+        entryTs: nowMs,
+        tpPrice,
+        slPrice
+      };
+      state.lastSignalTs = nowMs;
+      addLog(
+        'trades',
+        `[진입] ${side} ${cfg.leverage}x @ ${fmtPrice(price)} | TP ${fmtPrice(tpPrice)} (+${cfg.tpRoePct}%) / SL ${fmtPrice(slPrice)} (-${cfg.slRoePct}%) | ${reason}`,
+        side === 'LONG' ? 'emerald' : 'rose'
+      );
+    }
+
+    function closePosition(price, reason) {
+      const pos = state.position;
+      if (!pos) return;
+      const rawPct = pos.side === 'LONG'
+        ? (price - pos.entryPrice) / pos.entryPrice
+        : (pos.entryPrice - price) / pos.entryPrice;
+      const roePct = rawPct * cfg.leverage * 100;
+
+      state.totalTrades += 1;
+      if (roePct > 0) state.wins += 1;
+      state.cumRoePct += roePct;
+      state.position = null;
+
+      const sign = roePct >= 0 ? '+' : '';
+      const cumSign = state.cumRoePct >= 0 ? '+' : '';
+      addLog(
+        'trades',
+        `[${reason}] ${pos.side} @ ${fmtPrice(price)} | 수익률 ${sign}${roePct.toFixed(2)}% | 누적 ${cumSign}${state.cumRoePct.toFixed(2)}%`,
+        roePct >= 0 ? 'emerald' : 'rose'
+      );
+    }
+
+    function evaluateStrategy(nowMs) {
+      const price = state.latestPrice;
+      if (price <= 0) return;
+
+      if (state.position) {
+        const p = state.position;
+        if (p.side === 'LONG') {
+          if (price >= p.tpPrice) closePosition(price, '익절');
+          else if (price <= p.slPrice) closePosition(price, '손절');
+        } else {
+          if (price <= p.tpPrice) closePosition(price, '익절');
+          else if (price >= p.slPrice) closePosition(price, '손절');
+        }
+        if (state.position && (nowMs - state.position.entryTs) >= cfg.maxHoldSec * 1000) {
+          closePosition(price, '시간종료');
+        }
+        return;
+      }
+
+      if ((nowMs - state.lastSignalTs) < cfg.cooldownSec * 1000) return;
+
+      const { whaleCount, delta } = getEntryStats();
+      if (whaleCount < cfg.whaleMinCount) return;
+
+      if (delta >= cfg.entryDeltaUsd) {
+        openPosition('LONG', price, nowMs, `10s 고래 ${whaleCount}회 + 델타 +${fmtUsd(delta)}`);
+      } else if (delta <= -cfg.entryDeltaUsd) {
+        openPosition('SHORT', price, nowMs, `10s 고래 ${whaleCount}회 + 델타 ${fmtUsd(delta)}`);
+      }
+    }
+
+    function updateUi() {
+      const { whaleCount, delta } = getEntryStats();
+      document.getElementById('kpi-price').textContent = fmtPrice(state.latestPrice);
+      document.getElementById('kpi-rsi').textContent = state.currentRsi !== null
+        ? `RSI(14): ${state.currentRsi.toFixed(1)}`
+        : 'RSI(14): 대기중';
+
+      const deltaEl = document.getElementById('kpi-delta');
+      deltaEl.textContent = (delta >= 0 ? '+' : '') + fmtUsd(delta);
+      deltaEl.className = `text-lg sm:text-xl font-bold tabular-nums mt-1 ${delta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+      document.getElementById('kpi-whales').textContent = `고래 체결: ${whaleCount} / ${cfg.whaleMinCount}회`;
+
+      const posEl = document.getElementById('kpi-pos');
+      const posSubEl = document.getElementById('kpi-pos-sub');
+      const closeBtn = document.getElementById('btn-close-now');
+      if (state.position) {
+        const p = state.position;
+        const rawPct = p.side === 'LONG'
+          ? (state.latestPrice - p.entryPrice) / p.entryPrice
+          : (p.entryPrice - state.latestPrice) / p.entryPrice;
+        const unr = rawPct * cfg.leverage * 100;
+        posEl.textContent = `${p.side} (${unr >= 0 ? '+' : ''}${unr.toFixed(2)}%)`;
+        posEl.className = `text-lg sm:text-xl font-bold tabular-nums mt-1 ${unr >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+        posSubEl.textContent = `진입 ${fmtPrice(p.entryPrice)}`;
+        closeBtn.classList.remove('hidden');
+      } else {
+        posEl.textContent = '대기 중';
+        posEl.className = 'text-lg sm:text-xl font-bold tabular-nums mt-1 text-slate-300';
+        posSubEl.textContent = '진입가: -';
+        closeBtn.classList.add('hidden');
+      }
+
+      const cumEl = document.getElementById('kpi-cum-roe');
+      cumEl.textContent = `${state.cumRoePct >= 0 ? '+' : ''}${state.cumRoePct.toFixed(2)}%`;
+      cumEl.className = `text-lg sm:text-xl font-bold tabular-nums mt-1 ${state.cumRoePct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+      const winRate = state.totalTrades > 0 ? (state.wins / state.totalTrades) * 100 : 0;
+      document.getElementById('kpi-winrate').textContent = `${state.totalTrades}전 ${state.wins}승 (승률 ${winRate.toFixed(1)}%)`;
+
+      state.chartLabels.push(nowTimeStr());
+      state.chartDeltas.push(Math.round(delta));
+      if (state.chartLabels.length > 24) {
+        state.chartLabels.shift();
+        state.chartDeltas.shift();
+      }
+      if (deltaChart) {
+        deltaChart.data.labels = state.chartLabels;
+        deltaChart.data.datasets[0].data = state.chartDeltas;
+        deltaChart.data.datasets[0].backgroundColor = state.chartDeltas.map((v) =>
+          v >= 0 ? 'rgba(16, 185, 129, 0.7)' : 'rgba(244, 63, 94, 0.7)'
+        );
+        deltaChart.update('none');
+      }
+    }
+
+    async function pollLiveBinance() {
+      if (!state.running || state.demoMode) return;
+      try {
+        const res = await fetch('https://fapi.binance.com/fapi/v1/aggTrades?symbol=BTCUSDT&limit=120');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const rows = await res.json();
+        const nowMs = Date.now();
+        for (const r of rows) {
+          if (state.seenTradeIds.has(r.a)) continue;
+          state.seenTradeIds.add(r.a);
+          const price = parseFloat(r.p);
+          const qty = parseFloat(r.q);
+          const usd = price * qty;
+          const side = r.m ? 'SELL' : 'BUY';
+          state.latestPrice = price;
+          state.trades.push({ ts: r.T, price, usd, side });
+          if (usd >= cfg.whaleUsd && (nowMs - r.T) <= cfg.entryWindowSec * 1000) {
+            addLog('whales', `[대량체결] ${side === 'BUY' ? '고래 매수' : '고래 매도'} ${fmtUsd(usd)} @ ${fmtPrice(price)}`, side === 'BUY' ? 'sky' : 'amber');
+          }
+        }
+        pruneWindow(nowMs);
+        evaluateStrategy(nowMs);
+        updateUi();
+        document.getElementById('status-sub').textContent = `마지막 동기화: ${nowTimeStr()} (Binance Futures REST)`;
+      } catch (err) {
+        document.getElementById('status-sub').textContent = `실시간 API 연결 실패(${err.message}) — 데모 모드로 전환해 테스트하세요.`;
+      }
+    }
+
+    async function pollLiveRsi() {
+      if (!state.running || state.demoMode) return;
+      try {
+        const res = await fetch('https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1m&limit=50');
+        if (!res.ok) return;
+        const klines = await res.json();
+        const closes = klines.map((k) => parseFloat(k[4]));
+        state.currentRsi = computeWilderRsi(closes, 14);
+      } catch (_) {}
+    }
+
+    function tickDemo() {
+      if (!state.running || !state.demoMode) return;
+      const nowMs = Date.now();
+      const burst = Math.random() < 0.22;
+      const dir = Math.random() < 0.52 ? 'BUY' : 'SELL';
+      const stepCount = burst ? 4 : 3;
+
+      for (let i = 0; i < stepCount; i++) {
+        const move = (Math.random() - 0.49) * 35 + (burst ? (dir === 'BUY' ? 40 : -40) : 0);
+        state.demoPrice = Math.max(20000, state.demoPrice + move);
+        state.latestPrice = state.demoPrice;
+        const usd = burst ? (1_200_000 + Math.random() * 1_800_000) : (60_000 + Math.random() * 320_000);
+        const side = burst ? dir : (Math.random() < 0.5 ? 'BUY' : 'SELL');
+        state.trades.push({ ts: nowMs, price: state.latestPrice, usd, side });
+        if (usd >= cfg.whaleUsd) {
+          addLog('whales', `[대량체결] ${side === 'BUY' ? '고래 매수' : '고래 매도'} ${fmtUsd(usd)} @ ${fmtPrice(state.latestPrice)}`, side === 'BUY' ? 'sky' : 'amber');
+        }
+      }
+      state.currentRsi = Math.max(20, Math.min(80, (state.currentRsi ?? 50) + (Math.random() - 0.5) * 3));
+      pruneWindow(nowMs);
+      evaluateStrategy(nowMs);
+      updateUi();
+      document.getElementById('status-sub').textContent = `데모 시뮬레이션 실행 중 (${nowTimeStr()})`;
+    }
+
+    function restartLoop() {
+      if (pollTimer) clearInterval(pollTimer);
+      if (rsiTimer) clearInterval(rsiTimer);
+      if (state.demoMode) {
+        pollTimer = setInterval(tickDemo, 1500);
+        tickDemo();
+      } else {
+        pollLiveBinance();
+        pollLiveRsi();
+        pollTimer = setInterval(pollLiveBinance, 1500);
+        rsiTimer = setInterval(pollLiveRsi, 15000);
+      }
+    }
+
+    function initChart() {
+      const ctx = document.getElementById('deltaChart').getContext('2d');
+      deltaChart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: [],
+          datasets: [{
+            label: '10초 순체결 델타 (USDT)',
+            data: [],
+            backgroundColor: [],
+            borderRadius: 4
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          plugins: {
+            legend: { display: false }
+          },
+          scales: {
+            x: { ticks: { color: '#94a3b8', maxTicksLimit: 6 }, grid: { color: 'rgba(148,163,184,0.08)' } },
+            y: { ticks: { color: '#94a3b8', callback: (v) => '$' + (v / 1_000_000).toFixed(1) + 'M' }, grid: { color: 'rgba(148,163,184,0.08)' } }
+          }
+        }
+      });
+    }
+
+    document.getElementById('btn-toggle-source').addEventListener('click', () => {
+      state.demoMode = !state.demoMode;
+      state.trades = [];
+      const btn = document.getElementById('btn-toggle-source');
+      const badge = document.getElementById('mode-badge');
+      if (state.demoMode) {
+        btn.textContent = '실시간 API로 전환';
+        badge.textContent = '데모 시뮬레이션';
+        badge.className = 'text-xs px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium';
+        addLog('all', '데모 시뮬레이션 모드로 전환되었습니다.', 'amber');
+      } else {
+        btn.textContent = '데모 모드로 전환';
+        badge.textContent = '실시간 API';
+        badge.className = 'text-xs px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 font-medium';
+        addLog('all', 'Binance 실시간 API 모드로 전환되었습니다.', 'sky');
+      }
+      restartLoop();
+    });
+
+    document.getElementById('btn-toggle-run').addEventListener('click', () => {
+      state.running = !state.running;
+      const btn = document.getElementById('btn-toggle-run');
+      const dot = document.getElementById('status-dot');
+      if (state.running) {
+        btn.textContent = '일시정지';
+        btn.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition';
+        dot.className = 'inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse';
+      } else {
+        btn.textContent = '재개';
+        btn.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white transition';
+        dot.className = 'inline-block w-2.5 h-2.5 rounded-full bg-slate-500';
+      }
+    });
+
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      state.position = null;
+      state.totalTrades = 0;
+      state.wins = 0;
+      state.cumRoePct = 0;
+      state.logs = [];
+      state.chartLabels = [];
+      state.chartDeltas = [];
+      renderLogs();
+      updateUi();
+      addLog('all', '누적 수익률과 로그가 초기화되었습니다.', 'slate');
+    });
+
+    document.getElementById('btn-close-now').addEventListener('click', () => {
+      if (state.position && state.latestPrice > 0) {
+        closePosition(state.latestPrice, '수동정리');
+        updateUi();
+      }
+    });
+
+    document.getElementById('btn-apply-cfg').addEventListener('click', () => {
+      cfg.whaleUsd = Math.max(1000, Number(document.getElementById('inp-whale-usd').value) || 1_000_000);
+      cfg.whaleMinCount = Math.max(1, Number(document.getElementById('inp-whale-cnt').value) || 3);
+      cfg.entryDeltaUsd = Math.max(10000, Number(document.getElementById('inp-delta-usd').value) || 5_000_000);
+      cfg.leverage = Math.max(1, Number(document.getElementById('inp-lev').value) || 5);
+      cfg.tpRoePct = Math.max(0.1, Number(document.getElementById('inp-tp').value) || 3.0);
+      cfg.slRoePct = Math.max(0.1, Number(document.getElementById('inp-sl').value) || 25.0);
+      document.getElementById('label-delta-target').textContent = fmtUsd(cfg.entryDeltaUsd);
+      addLog('all', `파라미터 적용 완료: 고래 ${fmtUsd(cfg.whaleUsd)} (${cfg.whaleMinCount}회), 델타 ${fmtUsd(cfg.entryDeltaUsd)}, ${cfg.leverage}x`, 'sky');
+      updateUi();
+    });
+
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.activeTab = btn.dataset.tab;
+        document.querySelectorAll('.tab-btn').forEach((b) => {
+          b.className = b === btn
+            ? 'tab-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-sky-600 text-white'
+            : 'tab-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700';
+        });
+        renderLogs();
+      });
+    });
+
+    window.addEventListener('load', () => {
+      initChart();
+      renderLogs();
+      restartLoop();
+    });
+  </script>
+</body>
+</html>
